@@ -567,7 +567,7 @@ def pad_agent_states(agent_trajectories: List[torch.Tensor], reverse: bool) -> L
 
     track_id_idx = AgentInternalIndex.track_token()
     if reverse:
-        agent_trajectories = agent_trajectories[::-1]
+        agent_trajectories = agent_trajectories[::-1] # Reverse the list
 
     key_frame = agent_trajectories[0]
 
@@ -588,7 +588,7 @@ def pad_agent_states(agent_trajectories: List[torch.Tensor], reverse: bool) -> L
         agent_trajectories[idx] = torch.clone(current_state)
 
     if reverse:
-        agent_trajectories = agent_trajectories[::-1]
+        agent_trajectories = agent_trajectories[::-1] # 再次反转回来
 
     return agent_trajectories
 
