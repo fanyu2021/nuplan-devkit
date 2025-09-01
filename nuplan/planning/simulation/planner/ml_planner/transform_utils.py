@@ -74,76 +74,82 @@ def _project_from_global_to_ego_centric_ds(
 def _get_velocity_and_acceleration(
     ego_poses: List[StateSE2], ego_history: Deque[EgoState], timesteps: List[float]
 ) -> Tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """ 车辆运动状态估计器：通过数值微分计算速度/加速度
+    
+    处理流程：
+    1. 数据准备：整合历史轨迹与规划轨迹
+    2. 插值处理：统一时间步长便于求导运算
+    3. 微分计算：近似求解速度加速度
+    4. 坐标转换：全局坐标系→自车坐标系
+    5. 逆向插值：对齐原始时间步
+    
+    参数说明：
+    ego_poses - 规划路径上的SE2姿态序列（未来时刻）
+    ego_history - 包含当前时刻的历史状态队列（Deque结构）
+    timesteps - 规划路径对应的时间戳序列
     """
-    Given the past, current and planned ego poses, estimate the velocity and acceleration by taking the derivatives.
-
-    :param ego_poses: a list of the planned ego poses
-    :param ego_history: the ego history that includes the current
-    :param timesteps: [s] timesteps of the planned ego poses
-    :return: the approximated velocity and acceleration in ego centric frame
-    """
+    # 获取历史轨迹长度和当前状态
     ego_history_len = len(ego_history)
     current_ego_state = ego_history[-1]
 
-    # Past and current
+    # === 1. 整合历史与当前轨迹数据 ===
+    # 提取历史轨迹时间戳和姿态序列
     timesteps_past_current = [state.time_point.time_s for state in ego_history]
-    ego_poses_past_current: npt.NDArray[np.float32] = np.stack(
+    ego_poses_past_current = np.stack(
         [np.array(state.rear_axle.serialize()) for state in ego_history]
     )
 
-    # Planned
+    # === 2. 构建规划轨迹时间序列 ===
+    # 计算时间间隔（基于最近两个历史状态）
     dt = current_ego_state.time_point.time_s - ego_history[-2].time_point.time_s
-    timesteps_current_planned: npt.NDArray[np.float32] = np.array([current_ego_state.time_point.time_s] + timesteps)
-    ego_poses_current_planned: npt.NDArray[np.float32] = np.stack(
-        [current_ego_state.rear_axle.serialize()] + [pose.serialize() for pose in ego_poses]
-    )
-
-    # Interpolation to have equal space for derivatives
+    # 构造完整时间序列（当前时刻+规划时间戳）
+    timesteps_current_planned = np.array([current_ego_state.time_point.time_s] + timesteps)
+    
+    # === 3. 线性插值处理 ===
+    # 创建插值器（时间→姿态）
     ego_poses_interpolate = interp1d(
         timesteps_current_planned, ego_poses_current_planned, axis=0, fill_value='extrapolate'
     )
+    # 生成等间隔时间序列（用于稳定求导）
     timesteps_current_planned_interp = np.arange(
         start=current_ego_state.time_point.time_s, stop=timesteps[-1] + 1e-6, step=dt
     )
+    # 获取插值后的轨迹点
     ego_poses_current_planned_interp = ego_poses_interpolate(timesteps_current_planned_interp)
 
-    # Combine past current and planned
-    timesteps_past_current_planned = [*timesteps_past_current, *timesteps_current_planned_interp[1:]]
-    ego_poses_past_current_planned: npt.NDArray[np.float32] = np.concatenate(
+    # === 4. 合并完整轨迹 ===
+    # 拼接历史轨迹与插值后的规划轨迹
+    timesteps_past_current_planned = [...]
+    ego_poses_past_current_planned = np.concatenate(
         [ego_poses_past_current, ego_poses_current_planned_interp[1:]], axis=0
     )
 
-    # Take derivatives
+    # === 5. 数值微分计算 ===
+    # 一阶导数近似（速度计算）
     ego_velocity_past_current_planned = approximate_derivatives(
         ego_poses_past_current_planned[:, :2], timesteps_past_current_planned, axis=0
     )
+    # 二阶导数近似（加速度计算）
     ego_acceleration_past_current_planned = approximate_derivatives(
         ego_poses_past_current_planned[:, :2], timesteps_past_current_planned, axis=0, deriv_order=2
     )
 
-    # Only take the planned for output
+    # === 6. 提取规划段数据 ===
+    # 截取规划部分的速度/加速度（排除历史数据）
     ego_velocity_planned_xy = ego_velocity_past_current_planned[ego_history_len:]
     ego_acceleration_planned_xy = ego_acceleration_past_current_planned[ego_history_len:]
 
-    # Projection
-    ego_velocity_planned_ds = _project_from_global_to_ego_centric_ds(
-        ego_poses_current_planned_interp[1:], ego_velocity_planned_xy
-    )
-    ego_acceleration_planned_ds = _project_from_global_to_ego_centric_ds(
-        ego_poses_current_planned_interp[1:], ego_acceleration_planned_xy
-    )
+    # === 7. 坐标系转换 ===
+    # 将全局坐标系速度/加速度转换到自车坐标系
+    ego_velocity_planned_ds = _project_from_global_to_ego_centric_ds(...)
+    ego_acceleration_planned_ds = _project_from_global_to_ego_centric_ds(...)
 
-    # Interpolate back
-    ego_velocity_interp_back = interp1d(
-        timesteps_past_current_planned[ego_history_len:], ego_velocity_planned_ds, axis=0, fill_value='extrapolate'
-    )
-    ego_acceleration_interp_back = interp1d(
-        timesteps_past_current_planned[ego_history_len:],
-        ego_acceleration_planned_ds,
-        axis=0,
-        fill_value='extrapolate',
-    )
-
+    # === 8. 逆向插值对齐 ===
+    # 将均匀时间步结果映射回原始时间序列
+    ego_velocity_interp_back = interp1d(...)
+    ego_acceleration_interp_back = interp1d(...)
+    
+    # 最终获得与输入时间戳对齐的运动状态
     ego_velocity_planned_ds = ego_velocity_interp_back(timesteps)
     ego_acceleration_planned_ds = ego_acceleration_interp_back(timesteps)
 

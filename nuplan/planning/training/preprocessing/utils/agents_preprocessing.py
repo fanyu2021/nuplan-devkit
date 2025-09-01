@@ -729,7 +729,7 @@ def filter_agents_tensor(agents: List[torch.Tensor], reverse: bool = False) -> L
                     (agent_id == target_tensor[:, AgentInternalIndex.track_token()]).max().item()
                 )
                 if is_in_target_frame:
-                    rows.append(agents[i][j, :].squeeze())
+                    rows.append(agents[i][j, :].squeeze()) # 移除张量中所有大小为1的维度；
 
         if len(rows) > 0:
             agents[i] = torch.stack(rows)
